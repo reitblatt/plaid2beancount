@@ -18,6 +18,26 @@ from plaid.api import plaid_api
 from plaid.configuration import Configuration, Environment
 from plaid.api_client import ApiClient
 from plaid.exceptions import ApiException
+import urllib3
+from urllib3.util import parse_url
+
+
+def use_env_proxy(configuration: Configuration) -> Configuration:
+    """Route Plaid requests through HTTPS_PROXY when it is set.
+
+    The Plaid SDK talks to urllib3 directly and ignores proxy environment
+    variables. In a network sandbox (such as Claude Code's), hostnames only
+    resolve through that proxy, which also wants its login sent as a header
+    rather than in the URL.
+    """
+    proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+    if proxy:
+        url = parse_url(proxy)
+        configuration.proxy = url._replace(auth=None).url
+        if url.auth:
+            configuration.proxy_headers = urllib3.make_headers(proxy_basic_auth=url.auth)
+    return configuration
+
 
 try:
     from plaid.model.accounts_get_request import AccountsGetRequest
@@ -1439,6 +1459,7 @@ def main():
             "secret": config["PLAID"]["secret"],
         },
     )
+    use_env_proxy(configuration)
     api_client = ApiClient(configuration)
     client = plaid_api.PlaidApi(api_client)
 
