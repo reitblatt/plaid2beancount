@@ -1,5 +1,6 @@
 from typing import Optional
 from .base import Institution
+from .empower import EmpowerInstitution
 from .vanguard import VanguardInstitution
 
 # Maps Plaid institution_id -> Institution subclass.
@@ -7,6 +8,7 @@ from .vanguard import VanguardInstitution
 INSTITUTION_REGISTRY: dict = {
     "ins_115616": VanguardInstitution,  # Vanguard (as reported by Plaid /item/get)
     "ins_116527": VanguardInstitution,  # Vanguard
+    "ins_116552": EmpowerInstitution,  # Empower
 }
 
 

@@ -670,6 +670,7 @@ def test_cash_deposit_transfer_in():
 # ---------------------------------------------------------------------------
 
 from transactions.institutions.base import Institution, InvestmentKind
+from transactions.institutions.empower import EmpowerInstitution
 from transactions.institutions.vanguard import VanguardInstitution
 from transactions.institutions.registry import get_institution, INSTITUTION_REGISTRY
 
@@ -765,7 +766,104 @@ class TestVanguardInstitution:
         assert self.inst.classify(make_tx('sell', 'sell')) == InvestmentKind.SELL
 
 
+def make_empower_dividend(quantity, institution_id="ins_116552"):
+    return PlaidInvestmentTransaction(
+        date=date(2024, 3, 15),
+        name="Example Target Date Fund - DIVIDEND",
+        quantity=Decimal(quantity),
+        price=Decimal("25.30"),
+        amount=Decimal("-100.00"),
+        security=create_test_security("FUNDX"),
+        fees=Decimal("0"),
+        cancel_transaction_id=None,
+        investment_transaction_id="empower_div_001",
+        iso_currency_code="USD",
+        type=create_test_transaction_type('cash', 'dividend'),
+        account=create_test_account("Assets:Empower:401K", institution_id=institution_id),
+    )
+
+
+class TestEmpowerReinvestedDividend:
+    def test_keeps_shares_and_balances(self):
+        from beancount import loader
+        from beancount.parser import printer
+
+        entry = BeancountRenderer([], [])._to_investment_beancount(make_empower_dividend("4.000000"))
+        ledger = (
+            "2024-01-01 open Assets:Empower:401K:FUNDX\n"
+            "2024-01-01 open Income:Empower:401K:FUNDX:Dividends\n"
+            + printer.format_entry(entry)
+        )
+        entries, errors, _ = loader.load_string(ledger)
+        assert errors == []
+        income, shares = entries[-1].postings
+        assert income.account == "Income:Empower:401K:FUNDX:Dividends"
+        assert income.units.number == Decimal("-100.00")
+        assert shares.account == "Assets:Empower:401K:FUNDX"
+        assert shares.units.number == Decimal("4.000000")
+        assert round(shares.units.number * shares.cost.number, 2) == Decimal("100.00")
+
+    def test_dividend_without_shares_goes_to_cash(self):
+        entry = BeancountRenderer([], [])._to_investment_beancount(make_empower_dividend("0"))
+        assert entry.postings[1].account == "Assets:Empower:401K:Cash"
+        assert entry.postings[1].units.number == Decimal("100.00")
+
+    def test_other_institutions_keep_cash_dividends(self):
+        entry = BeancountRenderer([], [])._to_investment_beancount(
+            make_empower_dividend("4.000000", institution_id=VANGUARD_INSTITUTION_ID))
+        assert entry.postings[1].account == "Assets:Empower:401K:Cash"
+
+
+class TestEmpowerFee:
+    def make_fee(self, quantity="-0.010000", institution_id="ins_116552"):
+        return PlaidInvestmentTransaction(
+            date=date(2024, 3, 14),
+            name="Example Target Date Fund - FEE",
+            quantity=Decimal(quantity),
+            price=Decimal("25.00"),
+            amount=Decimal("0.25"),
+            security=create_test_security("FUNDX"),
+            fees=Decimal("0"),
+            cancel_transaction_id=None,
+            investment_transaction_id="empower_fee_001",
+            iso_currency_code="USD",
+            type=create_test_transaction_type('fee', 'miscellaneous fee'),
+            account=create_test_account("Assets:Empower:401K", institution_id=institution_id),
+        )
+
+    def test_sells_shares_to_pay_expense(self):
+        from beancount import loader
+        from beancount.parser import printer
+
+        entry = BeancountRenderer([], [])._to_investment_beancount(self.make_fee())
+        ledger = (
+            'option "booking_method" "FIFO"\n'
+            "2024-01-01 open Assets:Empower:401K:FUNDX\n"
+            "2024-01-01 open Assets:Empower:401K:Cash\n"
+            "2024-01-01 open Income:Empower:401K:FUNDX:Capital-Gains\n"
+            "2024-01-01 open Expenses:Fees-and-Charges:Service-Fee\n"
+            '2024-02-01 * "Buy"\n'
+            "  Assets:Empower:401K:FUNDX  10 FUNDX {20.00 USD}\n"
+            "  Assets:Empower:401K:Cash\n\n"
+            + printer.format_entry(entry)
+        )
+        entries, errors, _ = loader.load_string(ledger)
+        assert errors == []
+        postings = {p.account: p.units for p in entries[-1].postings}
+        assert postings["Assets:Empower:401K:FUNDX"].number == Decimal("-0.010000")
+        assert postings["Expenses:Fees-and-Charges:Service-Fee"].number == Decimal("0.25")
+        assert "Assets:Empower:401K:Cash" not in postings
+
+    def test_other_institutions_unchanged(self):
+        entry = BeancountRenderer([], [])._to_investment_beancount(
+            self.make_fee(institution_id=VANGUARD_INSTITUTION_ID))
+        assert entry.postings[0].account == "Assets:Empower:401K:Cash"
+
+
 class TestRegistry:
+    def test_empower_id_returns_empower(self):
+        assert isinstance(get_institution("ins_116552"), EmpowerInstitution)
+
     def test_vanguard_id_returns_vanguard(self):
         assert isinstance(get_institution("ins_116527"), VanguardInstitution)
         assert isinstance(get_institution("ins_115616"), VanguardInstitution)

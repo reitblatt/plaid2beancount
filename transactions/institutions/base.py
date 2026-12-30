@@ -5,11 +5,13 @@ class InvestmentKind(Enum):
     BUY = "buy"
     SELL = "sell"
     DIVIDEND = "dividend"
+    REINVESTED_DIVIDEND = "reinvested_dividend"  # dividend and share purchase in one transaction
     SWEEP_IN = "sweep_in"       # cash -> money market fund
     SWEEP_OUT = "sweep_out"     # money market fund -> cash
     TRANSFER_IN = "transfer_in"   # external cash arriving (includes contributions)
     TRANSFER_OUT = "transfer_out"  # cash leaving to external
     FEE = "fee"                 # miscellaneous fee treated as buy
+    FEE_FROM_SHARES = "fee_from_shares"  # fee paid by selling shares
 
 
 class Institution:

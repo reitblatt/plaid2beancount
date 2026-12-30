@@ -16,6 +16,8 @@ logger = logging.getLogger(__name__)
 
 _TWO_PLACES = Decimal('0.01')
 
+_FEE_ACCOUNT = "Expenses:Fees-and-Charges:Service-Fee"
+
 def _is_cash_like(security) -> bool:
     """Money market funds trade at a fixed $1 and need no lot tracking.
 
@@ -143,6 +145,31 @@ class BeancountRenderer:
             sink_posting = Posting(
                 account + ":Cash", Amount(_usd(-transaction.amount), "USD"), None, None, None, None
             )
+
+        elif kind == InvestmentKind.REINVESTED_DIVIDEND:
+            # The dividend buys shares directly, without passing through cash. Use the
+            # dividend as the lot's total cost: Plaid's price is not the reinvestment
+            # price, so quantity * price doesn't equal the amount.
+            abs_amount = abs(transaction.amount)
+            source_posting = Posting(
+                account.replace("Assets", "Income") + ":" + ticker + ":Dividends",
+                Amount(_usd(-abs_amount), "USD"), None, None, None, None
+            )
+            sink_posting = Posting(
+                account + ":" + ticker, Amount(abs(transaction.quantity), ticker),
+                CostSpec(None, _usd(abs_amount), "USD", None, None, False), None, None, None
+            )
+
+        elif kind == InvestmentKind.FEE_FROM_SHARES:
+            source_posting = Posting(
+                account + ":" + ticker, Amount(-abs(transaction.quantity), ticker),
+                None if _is_cash_like(transaction.security) else _ANY_LOT,
+                Amount(transaction.price, "USD"), None, None
+            )
+            sink_posting = Posting(
+                _FEE_ACCOUNT, Amount(_usd(abs(transaction.amount)), "USD"), None, None, None, None
+            )
+            gains_account = account.replace("Assets", "Income") + ":" + ticker + ":Capital-Gains"
 
         elif kind == InvestmentKind.SWEEP_OUT:
             # Money market fund converts back to cash.
